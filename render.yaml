@@ -1,0 +1,57 @@
+# Render Blueprint: one free web service running the image built by
+# .github/workflows/ci-cd.yml. Setup: README.md.
+services:
+  # Redis-compatible store for rate-limit counters.
+  # Free plan: in memory only, so data is lost on restart (links stay in Postgres).
+  - type: keyvalue
+    name: tinyr-cache
+    plan: free
+    region: singapore
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # internal connections only
+
+  - type: web
+    name: tinyr
+    runtime: image
+    plan: free
+    region: singapore
+    image:
+      url: ghcr.io/sungphan/tinyr:latest
+      creds:
+        fromRegistryCreds:
+          name: ghcr
+    healthCheckPath: /api/v1/auth/providers
+    envVars:
+      - key: GIN_MODE
+        value: release
+      # Render's free plan has no pre-deploy step: migrate on start.
+      - key: DB_AUTO_MIGRATE
+        value: "true"
+      - key: DB_MAX_OPEN_CONNS
+        value: "5"
+      # Render's edge (Cloudflare) sets this header; callers cannot forge it.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
+      - key: CORS_ALLOWED_ORIGINS
+        value: ""
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: BLOCKED_HOSTS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tinyr-cache
+          property: connectionString
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_API_KEY
+        sync: false
+      - key: FIREBASE_AUTH_DOMAIN
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false

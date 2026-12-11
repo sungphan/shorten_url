@@ -2,126 +2,151 @@ package repository
 
 import (
 	"context"
-	"errors"
-	"log"
+	"strings"
 	"time"
 
-	"github.com/go-redis/redis/v8"
 	"github.com/sung2708/shorten_url/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-const URL_TTL = 24 * time.Hour
+type URLRepositoryImpl struct{ db *gorm.DB }
 
-type URLRepositoryImpl struct {
-	db  *gorm.DB
-	rdb *redis.Client
-	ctx context.Context
+func NewURLRepository(db *gorm.DB) *URLRepositoryImpl {
+	return &URLRepositoryImpl{db: db}
 }
 
-func NewURLRepository(db *gorm.DB, rdb *redis.Client) *URLRepositoryImpl {
-	return &URLRepositoryImpl{
-		db:  db,
-		rdb: rdb,
-		ctx: context.Background(),
+func (r *URLRepositoryImpl) Save(ctx context.Context, url *model.URL) error {
+	if err := r.db.WithContext(ctx).Create(url).Error; err != nil {
+		return translate(err)
 	}
-}
-
-func (r *URLRepositoryImpl) Save(url *model.URL) (*model.URL, error) {
-	if err := r.db.Create(url).Error; err != nil {
-		return nil, err
-	}
-
-	err := r.rdb.Set(r.ctx, url.ShortCode, url.LongURL, URL_TTL).Err()
-	if err != nil {
-		log.Println("Could not save URL: ", url.ShortCode, err)
-	}
-
-	return url, nil
-}
-
-func (r *URLRepositoryImpl) Find(code string) (*model.URL, error) {
-	longURL, err := r.rdb.Get(r.ctx, code).Result()
-	if err == nil {
-		log.Println("Cache HIT:", code)
-		return &model.URL{
-			ShortCode: code,
-			LongURL:   longURL,
-		}, nil
-	}
-
-	log.Println("Cache MISS:", code)
-	var url model.URL
-
-	err = r.db.Where("short_code = ?", code).First(&url).Error
-
-	if err != nil {
-		log.Println("Could not find URL in DB: ", code)
-		return nil, err
-	}
-
-	errCache := r.rdb.Set(r.ctx, url.ShortCode, url.LongURL, URL_TTL).Err()
-	if errCache != nil {
-		log.Println("Could not save URL: ", url.ShortCode, err)
-	}
-
-	return &url, nil
-}
-
-func (r *URLRepositoryImpl) Delete(code string) error {
-
-	if err := r.db.Where("short_code = ?", code).Delete(&model.URL{}).Error; err != nil {
-		return err
-	}
-
-	if err := r.rdb.Del(r.ctx, code).Err(); err != nil {
-		log.Println("Could not delete URL: ", code, err)
-	}
-
 	return nil
 }
 
-func (r *URLRepositoryImpl) Update(newCode *string, newURL *string, oldCode string) (*model.URL, error) {
+func (r *URLRepositoryImpl) FindLongURL(ctx context.Context, code string) (uint, string, *time.Time, error) {
+	url, err := r.FindByCode(ctx, code)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	return url.ID, url.LongURL, url.ExpiresAt, nil
+}
+
+func (r *URLRepositoryImpl) FindByCode(ctx context.Context, code string) (*model.URL, error) {
 	var url model.URL
-
-	updates := make(map[string]interface{})
-
-	if newCode != nil {
-		updates["short_code"] = *newCode
+	if err := r.db.WithContext(ctx).Where("short_code = ?", code).First(&url).Error; err != nil {
+		return nil, translate(err)
 	}
-	if newURL != nil {
-		updates["long_url"] = *newURL
-	}
-	if len(updates) == 0 {
-		return nil, errors.New("no feild URL to update")
-	}
-
-	result := r.db.Model(&url).
-		Where("short_code = ?", oldCode).
-		Clauses(clause.Returning{}).
-		Updates(updates).
-		First(&url)
-
-	if result.Error != nil {
-		return nil, result.Error
-	}
-
-	if newCode != nil {
-		r.rdb.Del(r.ctx, oldCode)
-	}
-	currentCode := url.ShortCode
-	r.rdb.Set(r.ctx, currentCode, url.LongURL, 24*time.Hour)
 	return &url, nil
 }
 
-func (r *URLRepositoryImpl) FindByUserID(userID uint) ([]*model.URL, error) {
-	var links []*model.URL
+func (r *URLRepositoryImpl) Update(ctx context.Context, code string, id, userID uint, upd LinkUpdate) (*model.URL, error) {
+	updates := map[string]any{}
+	if upd.LongURL != nil {
+		updates["long_url"] = *upd.LongURL
+	}
+	if upd.ShortCode != nil {
+		updates["short_code"] = *upd.ShortCode
+	}
+	if upd.SetExpiry {
+		updates["expires_at"] = upd.ExpiresAt
+	}
+	if len(updates) == 0 {
+		var link model.URL
+		if err := r.db.WithContext(ctx).Where("id = ? AND user_id = ? AND short_code = ?", id, userID, code).First(&link).Error; err != nil {
+			return nil, translate(err)
+		}
+		return &link, nil
+	}
 
-	err := r.db.Where("user_id = ?", userID).Order("id desc").Find(&links).Error
+	var url model.URL
+	res := r.db.WithContext(ctx).Model(&url).
+		Clauses(clause.Returning{}).
+		Where("id = ? AND user_id = ? AND short_code = ?", id, userID, code).
+		Updates(updates)
+	if res.Error != nil {
+		return nil, translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrNotFound
+	}
+
+	return &url, nil
+}
+
+func (r *URLRepositoryImpl) Delete(ctx context.Context, code string, id, userID uint) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var url model.URL
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ? AND short_code = ?", id, userID, code).First(&url).Error; err != nil {
+			return translate(err)
+		}
+		if err := tx.Where("url_id = ?", url.ID).Delete(&model.LinkClickDaily{}).Error; err != nil {
+			return err
+		}
+		// Hard delete: a soft-deleted row would keep holding the unique short code.
+		return tx.Unscoped().Delete(&url).Error
+	})
+}
+
+// escapeLike makes s match literally inside a LIKE pattern.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+func (r *URLRepositoryImpl) ListByUser(ctx context.Context, userID uint, q LinkQuery) ([]*model.URL, int64, error) {
+	query := r.db.WithContext(ctx).Model(&model.URL{}).Where("user_id = ?", userID)
+	if s := strings.TrimSpace(q.Search); s != "" {
+		like := "%" + escapeLike(s) + "%"
+		query = query.Where("(long_url ILIKE ? OR short_code ILIKE ?)", like, like)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	switch q.Sort {
+	case SortOldest:
+		query = query.Order("id asc")
+	case SortClicks:
+		query = query.Order("click_count desc").Order("id desc")
+	default:
+		query = query.Order("id desc")
+	}
+
+	var links []*model.URL
+	if err := query.Limit(q.Limit).Offset(q.Offset).Find(&links).Error; err != nil {
+		return nil, 0, err
+	}
+	return links, total, nil
+}
+
+func (r *URLRepositoryImpl) IncrementClicks(ctx context.Context, id uint) error {
+	day := time.Now().UTC().Format(time.DateOnly)
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Exec(`UPDATE urls SET click_count = click_count + 1
+			WHERE id = ? AND deleted_at IS NULL`, id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil // deleted in the meantime
+		}
+		return tx.Exec(`INSERT INTO link_clicks_daily (url_id, day, count) VALUES (?, ?::date, 1)
+			ON CONFLICT (url_id, day) DO UPDATE SET count = link_clicks_daily.count + 1`, id, day).Error
+	})
+}
+
+func (r *URLRepositoryImpl) DailyClicks(ctx context.Context, urlID uint, since time.Time) ([]DayCount, error) {
+	var rows []model.LinkClickDaily
+	err := r.db.WithContext(ctx).
+		Where("url_id = ? AND day >= ?::date", urlID, since.UTC().Format(time.DateOnly)).
+		Order("day asc").Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-
-	return links, nil
+	out := make([]DayCount, len(rows))
+	for i, row := range rows {
+		out[i] = DayCount{Day: row.Day, Count: row.Count}
+	}
+	return out, nil
 }

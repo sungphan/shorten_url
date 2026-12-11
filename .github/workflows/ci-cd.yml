@@ -1,0 +1,135 @@
+# CI: vet and test every pull request and push.
+# CD: develop builds staging; main builds production. Each uses its own image
+# and deploy hook. The UI repository can dispatch the matching branch.
+# Setup: README.md.
+name: CI/CD
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ui_sha:
+        description: Checked UI commit SHA (leave empty for matching UI branch)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test -d test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_POSTGRES_URL: postgres://test:test@127.0.0.1:5432/test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "Run gofmt on:"; echo "$unformatted"; exit 1; fi
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: deploy-render-${{ github.ref_name }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ github.ref_name == 'develop' && 'tinyr-staging' || 'tinyr' }}
+    steps:
+      - name: Check out the API
+        uses: actions/checkout@v7
+
+      # The UI lives in its own (private) repository; UI_REPO_TOKEN can read it.
+      - name: Check out the UI
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/shorten_url_ui
+          token: ${{ secrets.UI_REPO_TOKEN }}
+          path: ui-repo
+          ref: ${{ inputs.ui_sha || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Verify the UI commit belongs to the matching branch
+        working-directory: ui-repo
+        run: |
+          git fetch origin "refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
+          git merge-base --is-ancestor HEAD "refs/remotes/origin/${GITHUB_REF_NAME}"
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui-repo/src/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: ui-repo/src/pnpm-lock.yaml
+      - name: Check the UI being deployed
+        working-directory: ui-repo/src
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm test
+          pnpm build
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          build-contexts: ui=ui-repo/src
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy on Render
+        env:
+          STAGING_HOOK: ${{ secrets.RENDER_STAGING_DEPLOY_HOOK_URL }}
+          PRODUCTION_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = develop ]; then
+            HOOK="$STAGING_HOOK"
+          else
+            HOOK="$PRODUCTION_HOOK"
+          fi
+          if [ -z "$HOOK" ]; then
+            echo "No deploy hook for $GITHUB_REF_NAME: image pushed, deploy skipped."
+            exit 0
+          fi
+          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          img=$(printf '%s' "$IMAGE:$tag" | jq -sRr @uri)
+          curl -fsS -X POST "$HOOK&imgURL=$img" > /dev/null
+          echo "Render deploy started for $IMAGE:$tag"

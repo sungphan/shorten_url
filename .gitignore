@@ -30,3 +30,22 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Build output / local tooling
+/cmd/api/main
+/tmp/
+.idea/
+
+# Deploy settings with real values
+/deploy/cloudrun.env.yaml
+/deploy/vm/.env
+
+# Local notes and AI-tool state
+/docs/
+AGENTS.md
+CLAUDE.md
+.codex/
+.claude/
+*.local.md
+.DS_Store
+*.log
