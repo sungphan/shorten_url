@@ -25,10 +25,16 @@ func (stubURL) Resolve(_ context.Context, code string) (string, error) {
 	if code == "abc1234" {
 		return "https://example.com/target", nil
 	}
+	if code == "expired" {
+		return "", service.ErrLinkExpired
+	}
 	return "", service.ErrNotFound
 }
 
 func (stubURL) FindByUserID(context.Context, uint) ([]*model.URL, error) { return nil, nil }
+func (s stubURL) ResolveWithoutClick(ctx context.Context, code string) (string, error) {
+	return s.Resolve(ctx, code)
+}
 
 // Same-origin setup: the router serves the frontend, the API and short links.
 func TestSameOriginRouting(t *testing.T) {
@@ -59,7 +65,8 @@ func TestSameOriginRouting(t *testing.T) {
 		{"/favicon.svg", 200, "<svg/>", ""},
 		{"/assets/index-x.js", 200, "js", ""},
 		{"/abc1234", 302, "", "https://example.com/target"},
-		{"/nosuchcode", 200, "app", ""}, // the UI shows its "not found" page
+		{"/nosuchcode", 404, "app", ""}, // the UI shows its "not found" page
+		{"/expired", 404, "app", ""},
 		{"/api/v1/unknown", 404, `"error"`, ""},
 		{"/api/v1/links/", 401, "login required", ""},
 	}
@@ -72,12 +79,43 @@ func TestSameOriginRouting(t *testing.T) {
 	}
 }
 
+func TestHeadShortLinks(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>app</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Setup(&config.Config{StaticDir: dir}, &Services{URL: stubURL{}}, nil)
+	for _, tc := range []struct {
+		code     string
+		status   int
+		location string
+	}{
+		{"abc1234", 302, "https://example.com/target"}, {"missing", 404, ""}, {"expired", 404, ""},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/"+tc.code, nil))
+		if w.Code != tc.status || w.Header().Get("Location") != tc.location || w.Body.Len() != 0 {
+			t.Errorf("HEAD %s: %d %q %q", tc.code, w.Code, w.Header().Get("Location"), w.Body.String())
+		}
+	}
+}
+
 func TestAuthProvidersHidesGoogleWhenUnset(t *testing.T) {
 	r := Setup(&config.Config{}, &Services{}, nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/auth/providers", nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"google":null`) {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestStagingNoIndexKeepsDirectRedirect(t *testing.T) {
+	t.Setenv("SEO_NOINDEX", "true")
+	r := Setup(&config.Config{}, &Services{URL: stubURL{}}, nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/abc1234", nil))
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "https://example.com/target" || !strings.Contains(w.Header().Get("X-Robots-Tag"), "noindex") {
+		t.Fatalf("unexpected staging redirect: %d %v", w.Code, w.Header())
 	}
 }
 

@@ -144,6 +144,9 @@ func NewConfigFromEnv() *Config {
 
 	publicBaseURL := strings.TrimRight(strings.TrimSpace(GetConfigOptional("PUBLIC_BASE_URL", "")), "/")
 	blockedHosts := getEnvAsList("BLOCKED_HOSTS", "")
+	if renderHost := strings.TrimSpace(GetConfigOptional("RENDER_EXTERNAL_HOSTNAME", "")); renderHost != "" {
+		blockedHosts = append(blockedHosts, renderHost)
+	}
 	if publicBaseURL != "" {
 		u, err := url.Parse(publicBaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {

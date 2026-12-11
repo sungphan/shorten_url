@@ -116,6 +116,10 @@ Firebase gửi email xác minh và đặt lại mật khẩu. Bật Email/Passwo
 
 Đăng nhập dùng Firebase Authentication; cấu hình `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`. Trên Render, cung cấp thêm `FIREBASE_SERVICE_ACCOUNT_JSON` và thêm domain ứng dụng vào Firebase Authorized domains.
 
+`PUBLIC_BASE_URL` là origin công khai dùng cho link rút gọn, canonical và ảnh chia sẻ trang chủ. Staging đặt `SEO_NOINDEX=true` để yêu cầu công cụ tìm kiếm không lập chỉ mục.
+
+Render tự cung cấp `RENDER_EXTERNAL_HOSTNAME`, ứng dụng chặn domain này để tránh tự chuyển hướng lặp. Thêm các domain phụ khác của ứng dụng vào `BLOCKED_HOSTS`.
+
 Để triển khai trên Render:
 
 1. Tạo GitHub Actions secret `UI_REPO_TOKEN` trong repo API, có quyền đọc repo UI. Đẩy `develop` của cả hai repo, chờ CI kiểm tra và build image staging. Render FE preview có auto-deploy riêng nên có thể cập nhật trước khi CI hoàn tất.

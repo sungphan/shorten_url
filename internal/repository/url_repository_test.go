@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -92,6 +93,9 @@ func TestDeleteWaitsForConcurrentClick(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+	if err := NewURLRepository(db).IncrementClicks(context.Background(), link.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("click on deleted link: %v", err)
 	}
 	var count int64
 	if err := db.Model(&model.LinkClickDaily{}).Where("url_id = ?", link.ID).Count(&count).Error; err != nil {

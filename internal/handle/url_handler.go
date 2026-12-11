@@ -133,7 +133,11 @@ func (handler *URLHandleImpl) linkResponse(host string, l *model.URL) LinkRespon
 }
 
 func (handler *URLHandleImpl) Resolve(ctx *gin.Context) {
-	longURL, err := handler.urlService.Resolve(ctx.Request.Context(), ctx.Param("code"))
+	resolve := handler.urlService.Resolve
+	if ctx.Request.Method == http.MethodHead {
+		resolve = handler.urlService.ResolveWithoutClick
+	}
+	longURL, err := resolve(ctx.Request.Context(), ctx.Param("code"))
 	if err != nil {
 		if (errors.Is(err, service.ErrNotFound) || errors.Is(err, service.ErrLinkExpired)) && handler.notFound != nil {
 			// Not a live short link: let the frontend serve the page (e.g. /auth,

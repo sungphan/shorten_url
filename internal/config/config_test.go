@@ -42,3 +42,26 @@ func TestMigrationDSNFromEnv(t *testing.T) {
 		t.Fatalf("POSTGRES_DB: got %q", got)
 	}
 }
+
+func TestRenderHostnameIsBlocked(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("DATABASE_URL", "postgres://database")
+	t.Setenv("REDIS_URL", "redis://localhost:6379")
+	t.Setenv("JWT_SECRET", "test")
+	t.Setenv("PUBLIC_BASE_URL", "https://rutgon.site")
+	t.Setenv("BLOCKED_HOSTS", "another.example")
+	t.Setenv("RENDER_EXTERNAL_HOSTNAME", "tinyr-lvnj.onrender.com")
+	cfg := NewConfigFromEnv()
+	for _, want := range []string{"rutgon.site", "tinyr-lvnj.onrender.com", "another.example"} {
+		found := false
+		for _, host := range cfg.BlockedHosts {
+			if host == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing blocked host %q", want)
+		}
+	}
+}

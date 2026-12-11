@@ -213,6 +213,14 @@ func (u *UrlServiceImpl) Shorten(ctx context.Context, in ShortenInput) (*model.U
 }
 
 func (u *UrlServiceImpl) Resolve(ctx context.Context, code string) (string, error) {
+	return u.resolve(ctx, code, true)
+}
+
+func (u *UrlServiceImpl) ResolveWithoutClick(ctx context.Context, code string) (string, error) {
+	return u.resolve(ctx, code, false)
+}
+
+func (u *UrlServiceImpl) resolve(ctx context.Context, code string, countClick bool) (string, error) {
 	if !IsValidCode(code) {
 		return "", ErrNotFound
 	}
@@ -228,8 +236,13 @@ func (u *UrlServiceImpl) Resolve(ctx context.Context, code string) (string, erro
 	}
 
 	// Count within the request so shutdown waits for the write.
-	if err := u.repo.IncrementClicks(ctx, id); err != nil {
-		return "", err
+	if countClick {
+		if err := u.repo.IncrementClicks(ctx, id); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return "", ErrNotFound
+			}
+			return "", err
+		}
 	}
 	return longURL, nil
 }

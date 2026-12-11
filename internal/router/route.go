@@ -49,6 +49,9 @@ func userService(cfg *config.Config, repo repository.UserRepository) *service.Us
 
 func Setup(cfg *config.Config, svc *Services, rdb *redis.Client) *gin.Engine {
 	r := gin.Default()
+	if config.GetConfigOptional("SEO_NOINDEX", "false") == "true" {
+		r.Use(func(c *gin.Context) { c.Header("X-Robots-Tag", "noindex, nofollow"); c.Next() })
+	}
 
 	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		log.Fatalf("invalid TRUSTED_PROXIES: %v", err)
@@ -125,6 +128,7 @@ func Setup(cfg *config.Config, svc *Services, rdb *redis.Client) *gin.Engine {
 		if err != nil {
 			log.Fatalf("STATIC_DIR: %v", err)
 		}
+		spa.WithPublicBaseURL(cfg.PublicBaseURL)
 		urlHandler.WithNotFound(spa.Handle)
 		r.NoRoute(spa.Handle)
 		log.Printf("serving frontend from %s", cfg.StaticDir)
@@ -169,5 +173,6 @@ func Setup(cfg *config.Config, svc *Services, rdb *redis.Client) *gin.Engine {
 
 	// Catch-all route for short code resolution (must be last)
 	r.GET("/:code", urlHandler.Resolve)
+	r.HEAD("/:code", urlHandler.Resolve)
 	return r
 }

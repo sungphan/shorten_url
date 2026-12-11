@@ -45,6 +45,7 @@ jobs:
           if [ -n "$unformatted" ]; then echo "Run gofmt on:"; echo "$unformatted"; exit 1; fi
       - run: go vet ./...
       - run: go test -race ./...
+      - run: bash .github/scripts/test-deploy-heads.sh
 
   deploy:
     needs: test
@@ -72,11 +73,8 @@ jobs:
           ref: ${{ inputs.ui_sha || github.ref_name }}
           fetch-depth: 0
 
-      - name: Verify the UI commit belongs to the matching branch
-        working-directory: ui-repo
-        run: |
-          git fetch origin "refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
-          git merge-base --is-ancestor HEAD "refs/remotes/origin/${GITHUB_REF_NAME}"
+      - name: Verify the API and UI are current
+        run: bash .github/scripts/check-deploy-heads.sh "$GITHUB_REF_NAME" . ui-repo
 
       - uses: pnpm/action-setup@v6
         with:
@@ -111,7 +109,6 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-            ${{ env.IMAGE }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -120,6 +117,9 @@ jobs:
           STAGING_HOOK: ${{ secrets.RENDER_STAGING_DEPLOY_HOOK_URL }}
           PRODUCTION_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
+          bash .github/scripts/check-deploy-heads.sh "$GITHUB_REF_NAME" . ui-repo
+          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$tag"
           if [ "$GITHUB_REF_NAME" = develop ]; then
             HOOK="$STAGING_HOOK"
           else
@@ -129,7 +129,6 @@ jobs:
             echo "No deploy hook for $GITHUB_REF_NAME: image pushed, deploy skipped."
             exit 0
           fi
-          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           img=$(printf '%s' "$IMAGE:$tag" | jq -sRr @uri)
           curl -fsS -X POST "$HOOK&imgURL=$img" > /dev/null
           echo "Render deploy started for $IMAGE:$tag"
