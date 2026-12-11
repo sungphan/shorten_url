@@ -1,0 +1,34 @@
+# One VM: Caddy (HTTPS) -> app, plus a private Redis.
+#   docker compose up -d
+services:
+  app:
+    image: ${APP_IMAGE:-tinyr:latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      REDIS_HOST: redis:6379
+      # Caddy reaches the app over this Compose network.
+      TRUSTED_PROXIES: 172.16.0.0/12
+      GIN_MODE: release
+    depends_on: [redis]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/vm/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+
+volumes:
+  caddy_data:
+  caddy_config:

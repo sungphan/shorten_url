@@ -1,0 +1,103 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/sung2708/shorten_url/internal/model"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+func TestEscapeLike(t *testing.T) {
+	if got := escapeLike(`50%_off\now`); got != `50\%\_off\\now` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestDeleteWaitsForConcurrentClick(t *testing.T) {
+	dsn := os.Getenv("TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("set TEST_POSTGRES_URL to a disposable PostgreSQL database")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		t.Fatal("TEST_POSTGRES_URL must be a PostgreSQL URL")
+	}
+	admin, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminSQL, _ := admin.DB()
+	defer adminSQL.Close()
+	schema := fmt.Sprintf("test_delete_%d", time.Now().UnixNano())
+	if err := admin.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+	q := u.Query()
+	q.Set("search_path", schema)
+	q.Set("application_name", schema)
+	u.RawQuery = q.Encode()
+	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
+	if err := db.AutoMigrate(&model.User{}, &model.URL{}, &model.LinkClickDaily{}); err != nil {
+		t.Fatal(err)
+	}
+	user := model.User{Name: "test", Email: "test@example.com"}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	link := model.URL{LongURL: "https://example.com", ShortCode: "test", UserID: &user.ID}
+	if err := db.Create(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	click := db.Begin()
+	defer click.Rollback()
+	if err := click.Exec("UPDATE urls SET click_count = click_count + 1 WHERE id = ?", link.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- NewURLRepository(db).Delete(context.Background(), link.ShortCode, link.ID, user.ID) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int64
+		if err := admin.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = ? AND wait_event_type = 'Lock' AND query ILIKE '%urls%'", schema).Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			click.Rollback()
+			t.Fatal("delete did not block on the concurrent click")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := click.Exec("INSERT INTO link_clicks_daily (url_id, day, count) VALUES (?, CURRENT_DATE, 1)", link.ID).Error; err != nil {
+		click.Rollback()
+		t.Fatal(err)
+	}
+	if err := click.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&model.LinkClickDaily{}).Where("url_id = ?", link.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("found %d orphaned click rows", count)
+	}
+}
