@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/sung2708/shorten_url/internal/model"
 )
 
 func TestNormalizeURL(t *testing.T) {
-	s := NewUrlService(newFakeURLRepo(), []string{"tinyr.site"})
+	s := NewUrlService(newFakeURLRepo(), []string{"tinyr.site", "tinyr-lvnj.onrender.com"})
 	cases := []struct {
 		in      string
 		want    string
@@ -27,6 +28,7 @@ func TestNormalizeURL(t *testing.T) {
 		{"http://169.254.169.254/latest/meta-data", "", ErrBlockedURL},
 		{"http://[::1]/", "", ErrBlockedURL},
 		{"https://tinyr.site/abc", "", ErrBlockedURL},
+		{"https://tinyr-lvnj.onrender.com/abc", "", ErrBlockedURL},
 		{"https://tinyr.site./abc", "", ErrBlockedURL},
 		{"https://api.example.org./abc", "", ErrBlockedURL},
 		{"http://localhost./abc", "", ErrBlockedURL},
@@ -124,6 +126,30 @@ func TestResolveRejectsBadCodes(t *testing.T) {
 		if _, err := s.Resolve(context.Background(), code); !errors.Is(err, ErrNotFound) {
 			t.Errorf("Resolve(%q) = %v, want ErrNotFound", code, err)
 		}
+	}
+}
+
+func TestResolveWithoutClick(t *testing.T) {
+	ctx := context.Background()
+	repo := newFakeURLRepo()
+	link := &model.URL{ShortCode: "abc", LongURL: "https://example.com"}
+	if err := repo.Save(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewUrlService(repo, nil)
+	if got, err := svc.ResolveWithoutClick(ctx, "abc"); err != nil || got != link.LongURL || link.ClickCount != 0 {
+		t.Fatalf("HEAD lookup: %q %v clicks=%d", got, err, link.ClickCount)
+	}
+	if _, err := svc.Resolve(ctx, "abc"); err != nil || link.ClickCount != 1 {
+		t.Fatalf("GET lookup: %v clicks=%d", err, link.ClickCount)
+	}
+	if _, err := svc.ResolveWithoutClick(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+	expired := time.Now().Add(-time.Minute)
+	link.ExpiresAt = &expired
+	if _, err := svc.ResolveWithoutClick(ctx, "abc"); !errors.Is(err, ErrLinkExpired) || link.ClickCount != 1 {
+		t.Fatalf("expired: %v clicks=%d", err, link.ClickCount)
 	}
 }
 

@@ -48,6 +48,7 @@ type LinkStats struct {
 type UrlService interface {
 	Shorten(ctx context.Context, in ShortenInput) (*model.URL, error)
 	Resolve(ctx context.Context, code string) (string, error)
+	ResolveWithoutClick(ctx context.Context, code string) (string, error)
 	ListLinks(ctx context.Context, userID uint, search string, sort repository.LinkSort, page, pageSize int) (*LinkPage, error)
 	UpdateLink(ctx context.Context, code string, userID uint, in UpdateInput) (*model.URL, error)
 	DeleteLink(ctx context.Context, code string, userID uint) error

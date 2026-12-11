@@ -102,10 +102,10 @@ func (r *fakeURLRepo) IncrementClicks(_ context.Context, id uint) error {
 	for _, u := range r.byCode {
 		if u.ID == id {
 			u.ClickCount++
-			break
+			return nil
 		}
 	}
-	return nil
+	return repository.ErrNotFound
 }
 
 type fakeUserRepo struct {

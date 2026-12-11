@@ -169,6 +169,28 @@ func (r *delayedClicksRepo) IncrementClicks(ctx context.Context, id uint) error 
 	defer close(r.done)
 	return r.fakeURLRepo.IncrementClicks(ctx, id)
 }
+
+func TestResolveDeletedBeforeClickReturnsNotFound(t *testing.T) {
+	ctx := context.Background()
+	base := newFakeURLRepo()
+	owner := uint(1)
+	link := &model.URL{ShortCode: "abc", LongURL: "https://example.com", UserID: &owner}
+	if err := base.Save(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	repo := &delayedClicksRepo{fakeURLRepo: base, started: make(chan struct{}), resume: make(chan struct{}), done: make(chan struct{})}
+	svc := NewUrlService(repo, nil)
+	result := make(chan error, 1)
+	go func() { _, err := svc.Resolve(ctx, "abc"); result <- err }()
+	<-repo.started
+	if err := base.Delete(ctx, "abc", link.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	close(repo.resume)
+	if err := <-result; !errors.Is(err, ErrNotFound) {
+		t.Fatalf("got %v", err)
+	}
+}
 func TestClickFollowsOriginalLinkAfterAliasReuse(t *testing.T) {
 	ctx := context.Background()
 	base := newFakeURLRepo()

@@ -21,6 +21,8 @@ services:
     envVars:
       - key: GIN_MODE
         value: release
+      - key: SEO_NOINDEX
+        value: "true"
       - key: DB_AUTO_MIGRATE
         value: "true"
       - key: DB_MAX_OPEN_CONNS

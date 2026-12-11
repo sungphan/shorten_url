@@ -129,7 +129,7 @@ func (r *URLRepositoryImpl) IncrementClicks(ctx context.Context, id uint) error 
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
-			return nil // deleted in the meantime
+			return ErrNotFound
 		}
 		return tx.Exec(`INSERT INTO link_clicks_daily (url_id, day, count) VALUES (?, ?::date, 1)
 			ON CONFLICT (url_id, day) DO UPDATE SET count = link_clicks_daily.count + 1`, id, day).Error

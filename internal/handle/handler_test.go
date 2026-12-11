@@ -23,7 +23,8 @@ type stubURLService struct {
 func (stubURLService) Shorten(_ context.Context, in service.ShortenInput) (*model.URL, error) {
 	return &model.URL{ShortCode: "abc1234", LongURL: "https://" + in.URL}, nil
 }
-func (stubURLService) Resolve(context.Context, string) (string, error) { return "", nil }
+func (stubURLService) Resolve(context.Context, string) (string, error)             { return "", nil }
+func (stubURLService) ResolveWithoutClick(context.Context, string) (string, error) { return "", nil }
 func (stubURLService) ListLinks(context.Context, uint, string, repository.LinkSort, int, int) (*service.LinkPage, error) {
 	return &service.LinkPage{
 		Links: []*model.URL{{ShortCode: "abc1234", LongURL: "https://example.com", ClickCount: 3}},
