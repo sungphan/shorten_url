@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sung2708/shorten_url/internal/model"
+	"github.com/sung2708/shorten_url/internal/repository"
 )
 
 func TestNormalizeURL(t *testing.T) {
@@ -158,12 +159,34 @@ type failedClickRepo struct{ *fakeURLRepo }
 func (r failedClickRepo) IncrementClicks(context.Context, uint) error {
 	return errors.New("database unavailable")
 }
-func TestResolveFailsIfClickCannotBeRecorded(t *testing.T) {
+func TestResolveRedirectsIfClickCannotBeRecorded(t *testing.T) {
 	base := newFakeURLRepo()
 	if err := base.Save(context.Background(), &model.URL{ShortCode: "abc", LongURL: "https://example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewUrlService(failedClickRepo{base}, nil).Resolve(context.Background(), "abc"); err == nil {
-		t.Fatal("expected click error")
+	if got, err := NewUrlService(failedClickRepo{base}, nil).Resolve(context.Background(), "abc"); err != nil || got != "https://example.com" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+type pageCaptureRepo struct {
+	*fakeURLRepo
+	query repository.LinkQuery
+}
+
+func (r *pageCaptureRepo) ListByUser(_ context.Context, _ uint, q repository.LinkQuery) ([]*model.URL, int64, error) {
+	r.query = q
+	return nil, 0, nil
+}
+
+func TestListLinksPageOverflow(t *testing.T) {
+	repo := &pageCaptureRepo{fakeURLRepo: newFakeURLRepo()}
+	svc := NewUrlService(repo, nil)
+	limit := int(^uint(0)>>1)/100 + 1
+	if _, err := svc.ListLinks(context.Background(), 1, "", repository.SortNewest, limit, 100); err != nil || repo.query.Offset != (limit-1)*100 {
+		t.Fatalf("valid page: offset %d, error %v", repo.query.Offset, err)
+	}
+	if _, err := svc.ListLinks(context.Background(), 1, "", repository.SortNewest, limit+1, 100); !errors.Is(err, ErrInvalidPage) {
+		t.Fatalf("overflow page: %v", err)
 	}
 }

@@ -32,8 +32,9 @@ services:
       # Render's edge (Cloudflare) sets this header; callers cannot forge it.
       - key: CLIENT_IP_HEADER
         value: CF-Connecting-IP
+      # The portfolio's live demo calls POST /api/v1/shorten from this origin.
       - key: CORS_ALLOWED_ORIGINS
-        value: ""
+        value: https://sungpd.me
       - key: PUBLIC_BASE_URL
         sync: false
       - key: BLOCKED_HOSTS

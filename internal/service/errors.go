@@ -18,5 +18,6 @@ var (
 	ErrAliasTaken                  = errors.New("this alias is already taken")
 	ErrAliasNeedsLogin             = errors.New("sign in to choose a custom alias")
 	ErrInvalidExpiry               = errors.New("expiry must be in the future and within 10 years")
+	ErrInvalidPage                 = errors.New("page is too large")
 	ErrLinkExpired                 = errors.New("this link has expired")
 )

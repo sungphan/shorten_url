@@ -160,8 +160,21 @@ func (handler *URLHandleImpl) GetMyLinks(ctx *gin.Context) {
 		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "login required"})
 		return
 	}
-	page, _ := strconv.Atoi(ctx.Query("page"))
-	pageSize, _ := strconv.Atoi(ctx.Query("page_size"))
+	page, pageSize := 0, 0
+	if raw := ctx.Query("page"); raw != "" {
+		var err error
+		if page, err = strconv.Atoi(raw); err != nil {
+			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid page"})
+			return
+		}
+	}
+	if raw := ctx.Query("page_size"); raw != "" {
+		var err error
+		if pageSize, err = strconv.Atoi(raw); err != nil {
+			ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid page size"})
+			return
+		}
+	}
 	result, err := handler.urlService.ListLinks(ctx.Request.Context(), userID,
 		ctx.Query("q"), repository.LinkSort(ctx.Query("sort")), page, pageSize)
 	if err != nil {

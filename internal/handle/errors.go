@@ -25,6 +25,7 @@ var errorStatus = []struct {
 	{service.ErrAliasTaken, http.StatusConflict},
 	{service.ErrAliasNeedsLogin, http.StatusForbidden},
 	{service.ErrInvalidExpiry, http.StatusBadRequest},
+	{service.ErrInvalidPage, http.StatusBadRequest},
 	{service.ErrLinkExpired, http.StatusGone},
 	{service.ErrOAuthDisabled, http.StatusServiceUnavailable},
 	{service.ErrInvalidOAuthToken, http.StatusUnauthorized},

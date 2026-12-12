@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"log"
 	"math/big"
 	"net"
 	"net/url"
@@ -241,7 +242,10 @@ func (u *UrlServiceImpl) resolve(ctx context.Context, code string, countClick bo
 			if errors.Is(err, repository.ErrNotFound) {
 				return "", ErrNotFound
 			}
-			return "", err
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			log.Printf("could not record click for link %d: %v", id, err)
 		}
 	}
 	return longURL, nil
@@ -254,6 +258,9 @@ func (u *UrlServiceImpl) ListLinks(ctx context.Context, userID uint, search stri
 	pageSize = min(pageSize, maxPageSize)
 	if page <= 0 {
 		page = 1
+	}
+	if page-1 > int(^uint(0)>>1)/pageSize {
+		return nil, ErrInvalidPage
 	}
 	switch sort {
 	case repository.SortNewest, repository.SortOldest, repository.SortClicks:
