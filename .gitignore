@@ -44,8 +44,11 @@ go.work.sum
 /docs/
 AGENTS.md
 CLAUDE.md
+GEMINI.md
+.agents/
 .codex/
 .claude/
+.cursor/
 *.local.md
 .DS_Store
 *.log

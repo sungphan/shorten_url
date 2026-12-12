@@ -96,6 +96,19 @@ func TestGetMyLinksIncludesShortURL(t *testing.T) {
 	}
 }
 
+func TestGetMyLinksRejectsInvalidPagination(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/links", func(c *gin.Context) { c.Set("user_id", uint(1)) }, NewURLHandler(stubURLService{}, "").GetMyLinks)
+	for _, query := range []string{"page=-999999999999999999999999", "page=999999999999999999999999", "page=abc", "page_size=999999999999999999999999"} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/links?"+query, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: got %d", query, w.Code)
+		}
+	}
+}
+
 func TestUpdateLinkExpiryNullVersMissing(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	cases := []struct {
