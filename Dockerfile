@@ -37,4 +37,6 @@ ENTRYPOINT ["./main"]
 # --- API + UI (default) ---
 FROM api AS app
 COPY --from=ui-build /ui/dist /app/web
+ARG DEPLOY_ID
+ENV DEPLOY_ID=$DEPLOY_ID
 ENV STATIC_DIR=/app/web

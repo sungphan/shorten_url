@@ -39,7 +39,9 @@ func (s stubURLService) UpdateLink(_ context.Context, code string, _ uint, in se
 }
 func (stubURLService) DeleteLink(context.Context, string, uint, uint) error { return nil }
 func (stubURLService) Stats(context.Context, string, uint, int) (*service.LinkStats, error) {
-	return nil, nil
+	link := &model.URL{ShortCode: "shop"}
+	link.ID = 42
+	return &service.LinkStats{Link: link}, nil
 }
 
 func shorten(t *testing.T, h *URLHandleImpl, body string) (int, map[string]string) {
@@ -178,6 +180,18 @@ func TestMutationsRequireLinkID(t *testing.T) {
 			if w.Code != 400 || !bytes.Contains(w.Body.Bytes(), []byte("invalid link id")) {
 				t.Fatal(method, id, w.Code, w.Body)
 			}
+		}
+	}
+}
+
+func TestStatsRequiresOriginalLinkID(t *testing.T) {
+	r := gin.New()
+	r.GET("/links/:code/stats", func(c *gin.Context) { c.Set("user_id", uint(1)) }, NewURLHandler(stubURLService{}, "").Stats)
+	for id, want := range map[string]int{"": 400, "0": 400, "bad": 400, "41": 404, "42": 200} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/links/shop/stats?id="+id, nil))
+		if w.Code != want {
+			t.Errorf("id %q got %d want %d", id, w.Code, want)
 		}
 	}
 }

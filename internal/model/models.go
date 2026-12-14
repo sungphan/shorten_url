@@ -41,29 +41,3 @@ type LinkClickDaily struct {
 }
 
 func (LinkClickDaily) TableName() string { return "link_clicks_daily" }
-
-// OTP purposes.
-const (
-	OTPVerify = "verify" // confirm the email address after sign-up
-	OTPReset  = "reset"  // reset a forgotten password
-)
-
-// OTP is a one-time code. Only a SHA-256 hash of the code is stored. There is at
-// most one live OTP per user and purpose: issuing a new one deletes the old.
-type OTP struct {
-	gorm.Model
-	UserID    uint      `gorm:"index;not null;uniqueIndex:idx_otp_user_purpose"`
-	Purpose   string    `gorm:"size:16;not null;default:verify;index;uniqueIndex:idx_otp_user_purpose"`
-	CodeHash  string    `gorm:"size:64;not null"`
-	ExpiresAt time.Time `gorm:"not null"`
-	Attempts  int       `gorm:"default:0"`
-	LastSent  time.Time `gorm:"not null"`
-}
-
-// PasswordResetJob contains only an email address, never an OTP or password.
-type PasswordResetJob struct {
-	ID          uint      `gorm:"primaryKey"`
-	Email       string    `gorm:"not null;size:254"`
-	Attempts    int       `gorm:"not null;default:0"`
-	AvailableAt time.Time `gorm:"not null;index"`
-}
