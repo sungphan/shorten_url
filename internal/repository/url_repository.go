@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
@@ -92,32 +93,35 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
-func (r *URLRepositoryImpl) ListByUser(ctx context.Context, userID uint, q LinkQuery) ([]*model.URL, int64, error) {
-	query := r.db.WithContext(ctx).Model(&model.URL{}).Where("user_id = ?", userID)
-	if s := strings.TrimSpace(q.Search); s != "" {
-		like := "%" + escapeLike(s) + "%"
-		query = query.Where("(long_url ILIKE ? OR short_code ILIKE ?)", like, like)
-	}
+// The two reads must see the same rows even during concurrent writes.
+func (r *URLRepositoryImpl) snapshot(ctx context.Context, read func(*gorm.DB) error) error {
+	return r.db.WithContext(ctx).Transaction(read, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+}
 
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
+func (r *URLRepositoryImpl) ListByUser(ctx context.Context, userID uint, q LinkQuery) (links []*model.URL, total int64, err error) {
+	err = r.snapshot(ctx, func(tx *gorm.DB) error {
+		query := tx.Model(&model.URL{}).Where("user_id = ?", userID)
+		if s := strings.TrimSpace(q.Search); s != "" {
+			like := "%" + escapeLike(s) + "%"
+			query = query.Where("(long_url ILIKE ? OR short_code ILIKE ?)", like, like)
+		}
 
-	switch q.Sort {
-	case SortOldest:
-		query = query.Order("id asc")
-	case SortClicks:
-		query = query.Order("click_count desc").Order("id desc")
-	default:
-		query = query.Order("id desc")
-	}
+		if err := query.Count(&total).Error; err != nil {
+			return err
+		}
 
-	var links []*model.URL
-	if err := query.Limit(q.Limit).Offset(q.Offset).Find(&links).Error; err != nil {
-		return nil, 0, err
-	}
-	return links, total, nil
+		switch q.Sort {
+		case SortOldest:
+			query = query.Order("id asc")
+		case SortClicks:
+			query = query.Order("click_count desc").Order("id desc")
+		default:
+			query = query.Order("id desc")
+		}
+
+		return query.Limit(q.Limit).Offset(q.Offset).Find(&links).Error
+	})
+	return
 }
 
 func (r *URLRepositoryImpl) IncrementClicks(ctx context.Context, id uint) error {
@@ -136,17 +140,15 @@ func (r *URLRepositoryImpl) IncrementClicks(ctx context.Context, id uint) error 
 	})
 }
 
-func (r *URLRepositoryImpl) DailyClicks(ctx context.Context, urlID uint, since time.Time) ([]DayCount, error) {
-	var rows []model.LinkClickDaily
-	err := r.db.WithContext(ctx).
-		Where("url_id = ? AND day >= ?::date", urlID, since.UTC().Format(time.DateOnly)).
-		Order("day asc").Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]DayCount, len(rows))
-	for i, row := range rows {
-		out[i] = DayCount{Day: row.Day, Count: row.Count}
-	}
-	return out, nil
+func (r *URLRepositoryImpl) LinkStats(ctx context.Context, code string, userID uint, since time.Time) (link *model.URL, counts []DayCount, err error) {
+	err = r.snapshot(ctx, func(tx *gorm.DB) error {
+		var lookupErr error
+		link, lookupErr = NewURLRepository(tx).FindByCode(ctx, code)
+		if lookupErr != nil || link.UserID == nil || *link.UserID != userID {
+			return lookupErr
+		}
+		return tx.Model(&model.LinkClickDaily{}).Select("day, count").
+			Where("url_id = ? AND day >= ?::date", link.ID, since.UTC().Format(time.DateOnly)).Find(&counts).Error
+	})
+	return
 }

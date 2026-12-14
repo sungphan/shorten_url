@@ -75,19 +75,19 @@ func TestUpdateLink(t *testing.T) {
 	taken, _ := s.Shorten(ctx, ShortenInput{URL: "example.org", UserID: &owner, Alias: "taken"})
 
 	alias, dest := "new-name", "https://example.net/page"
-	if _, err := s.UpdateLink(ctx, link.ShortCode, other, UpdateInput{Alias: &alias}); !errors.Is(err, ErrForbidden) {
+	if _, err := s.UpdateLink(ctx, link.ShortCode, other, UpdateInput{LinkID: link.ID, Alias: &alias}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("other user: got %v", err)
 	}
-	if _, err := s.UpdateLink(ctx, link.ShortCode, owner, UpdateInput{Alias: &taken.ShortCode}); !errors.Is(err, ErrAliasTaken) {
+	if _, err := s.UpdateLink(ctx, link.ShortCode, owner, UpdateInput{LinkID: link.ID, Alias: &taken.ShortCode}); !errors.Is(err, ErrAliasTaken) {
 		t.Fatalf("taken alias: got %v", err)
 	}
 
 	exp := time.Now().Add(24 * time.Hour)
-	got, err := s.UpdateLink(ctx, link.ShortCode, owner, UpdateInput{Alias: &alias, URL: &dest, SetExpiry: true, ExpiresAt: &exp})
+	got, err := s.UpdateLink(ctx, link.ShortCode, owner, UpdateInput{LinkID: link.ID, Alias: &alias, URL: &dest, SetExpiry: true, ExpiresAt: &exp})
 	if err != nil || got.ShortCode != alias || got.LongURL != dest || got.ExpiresAt == nil {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	got, err = s.UpdateLink(ctx, alias, owner, UpdateInput{SetExpiry: true})
+	got, err = s.UpdateLink(ctx, alias, owner, UpdateInput{LinkID: link.ID, SetExpiry: true})
 	if err != nil || got.ExpiresAt != nil {
 		t.Fatalf("clearing expiry: got %+v, %v", got, err)
 	}
@@ -145,9 +145,9 @@ func TestReassignedCodeCannotBeUpdatedOrDeleted(t *testing.T) {
 			var err error
 			if operation == "update" {
 				dest := "https://attacker.example"
-				_, err = svc.UpdateLink(context.Background(), "abc", owner, UpdateInput{URL: &dest})
+				_, err = svc.UpdateLink(context.Background(), "abc", owner, UpdateInput{LinkID: original.ID, URL: &dest})
 			} else {
-				err = svc.DeleteLink(context.Background(), "abc", owner)
+				err = svc.DeleteLink(context.Background(), "abc", owner, original.ID)
 			}
 			if !errors.Is(err, ErrNotFound) || base.byCode["abc"] != victim || victim.LongURL != "https://two.example" {
 				t.Fatalf("victim changed: %v %+v", err, victim)
@@ -219,5 +219,30 @@ func TestClickFollowsOriginalLinkAfterAliasReuse(t *testing.T) {
 	}
 	if original.ClickCount != 1 || replacement.ClickCount != 0 {
 		t.Fatalf("original=%d replacement=%d", original.ClickCount, replacement.ClickCount)
+	}
+}
+
+func TestStaleTabCannotMutateReplacement(t *testing.T) {
+	ctx := context.Background()
+	owner := uint(1)
+	svc := NewUrlService(newFakeURLRepo(), nil)
+	input := ShortenInput{URL: "example.com", Alias: "shop", UserID: &owner}
+	old, err := svc.Shorten(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := "shop-old"
+	if _, err := svc.UpdateLink(ctx, "shop", owner, UpdateInput{LinkID: old.ID, Alias: &alias}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Shorten(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	dest := "example.org"
+	if _, err := svc.UpdateLink(ctx, "shop", owner, UpdateInput{LinkID: old.ID, URL: &dest}); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteLink(ctx, "shop", owner, old.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
 	}
 }

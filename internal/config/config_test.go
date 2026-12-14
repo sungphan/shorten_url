@@ -65,3 +65,17 @@ func TestRenderHostnameIsBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicOrigin(t *testing.T) {
+	for _, suffix := range []string{"?preview=true", "#top", "?", "#", "/path", ":0", ":65536"} {
+		if _, err := publicOriginHost("https://example.com" + suffix); err == nil {
+			t.Errorf("accepted %s", suffix)
+		}
+	}
+	if _, err := publicOriginHost("https://name@example.com"); err == nil {
+		t.Error("accepted userinfo")
+	}
+	if host, err := publicOriginHost("http://localhost:8080"); err != nil || host != "localhost" {
+		t.Fatal(host, err)
+	}
+}

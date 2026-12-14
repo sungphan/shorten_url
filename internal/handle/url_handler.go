@@ -67,6 +67,7 @@ type UpdateURLRequest struct {
 
 // LinkResponse describes one link in API responses.
 type LinkResponse struct {
+	ID         uint       `json:"id,string"`
 	ShortCode  string     `json:"short_code"`
 	ShortURL   string     `json:"short_url"`
 	LongURL    string     `json:"long_url"`
@@ -122,6 +123,7 @@ func requestHost(ctx *gin.Context) string {
 
 func (handler *URLHandleImpl) linkResponse(host string, l *model.URL) LinkResponse {
 	return LinkResponse{
+		ID:         l.ID,
 		ShortCode:  l.ShortCode,
 		ShortURL:   handler.shortLink(host, l.ShortCode),
 		LongURL:    l.LongURL,
@@ -195,11 +197,23 @@ func (handler *URLHandleImpl) GetMyLinks(ctx *gin.Context) {
 	})
 }
 
-// UpdateLink handles PATCH /api/v1/links/:code.
+func requestedLinkID(ctx *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(ctx.Query("id"), 10, strconv.IntSize)
+	if err != nil || id == 0 {
+		ctx.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid link id"})
+		return 0, false
+	}
+	return uint(id), true
+}
+
 func (handler *URLHandleImpl) UpdateLink(ctx *gin.Context) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {
 		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "login required"})
+		return
+	}
+	linkID, ok := requestedLinkID(ctx)
+	if !ok {
 		return
 	}
 	var req UpdateURLRequest
@@ -210,7 +224,8 @@ func (handler *URLHandleImpl) UpdateLink(ctx *gin.Context) {
 
 	host := requestHost(ctx)
 	link, err := handler.urlService.UpdateLink(ctx.Request.Context(), ctx.Param("code"), userID, service.UpdateInput{
-		URL: req.URL, Alias: req.Alias, SelfHost: host,
+		LinkID: linkID,
+		URL:    req.URL, Alias: req.Alias, SelfHost: host,
 		SetExpiry: req.ExpiresAt.Set, ExpiresAt: req.ExpiresAt.Value,
 	})
 	if err != nil {
@@ -258,7 +273,11 @@ func (handler *URLHandleImpl) DeleteLink(ctx *gin.Context) {
 		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "login required"})
 		return
 	}
-	if err := handler.urlService.DeleteLink(ctx.Request.Context(), ctx.Param("code"), userID); err != nil {
+	linkID, ok := requestedLinkID(ctx)
+	if !ok {
+		return
+	}
+	if err := handler.urlService.DeleteLink(ctx.Request.Context(), ctx.Param("code"), userID, linkID); err != nil {
 		respondError(ctx, err)
 		return
 	}

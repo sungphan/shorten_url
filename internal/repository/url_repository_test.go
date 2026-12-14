@@ -20,7 +20,8 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
-func TestDeleteWaitsForConcurrentClick(t *testing.T) {
+func linkTestDB(t *testing.T) (*gorm.DB, *gorm.DB, string, model.URL) {
+	t.Helper()
 	dsn := os.Getenv("TEST_POSTGRES_URL")
 	if dsn == "" {
 		t.Skip("set TEST_POSTGRES_URL to a disposable PostgreSQL database")
@@ -34,12 +35,12 @@ func TestDeleteWaitsForConcurrentClick(t *testing.T) {
 		t.Fatal(err)
 	}
 	adminSQL, _ := admin.DB()
-	defer adminSQL.Close()
+	t.Cleanup(func() { adminSQL.Close() })
 	schema := fmt.Sprintf("test_delete_%d", time.Now().UnixNano())
 	if err := admin.Exec("CREATE SCHEMA " + schema).Error; err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
 	q := u.Query()
 	q.Set("search_path", schema)
 	q.Set("application_name", schema)
@@ -49,7 +50,7 @@ func TestDeleteWaitsForConcurrentClick(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqlDB, _ := db.DB()
-	defer sqlDB.Close()
+	t.Cleanup(func() { sqlDB.Close() })
 	if err := db.AutoMigrate(&model.User{}, &model.URL{}, &model.LinkClickDaily{}); err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +63,76 @@ func TestDeleteWaitsForConcurrentClick(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	return db, admin, schema, link
+}
+
+func TestLinkReadSnapshot(t *testing.T) {
+	db, _, _, link := linkTestDB(t)
+	repo := NewURLRepository(db)
+	ctx := context.Background()
+	owner := *link.UserID
+	err := repo.snapshot(ctx, func(tx *gorm.DB) error {
+		var before, after model.URL
+		if err := tx.First(&before, link.ID).Error; err != nil {
+			return err
+		}
+		if err := repo.IncrementClicks(ctx, link.ID); err != nil {
+			return err
+		}
+		if err := tx.First(&after, link.ID).Error; err != nil {
+			return err
+		}
+		if after.ClickCount != before.ClickCount {
+			return errors.New("click became visible within snapshot")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, total, err := repo.ListByUser(ctx, owner, LinkQuery{Limit: 20})
+	if err != nil || total != 1 || len(links) != 1 || links[0].ClickCount != 1 {
+		t.Fatal(links, total, err)
+	}
+	got, counts, err := repo.LinkStats(ctx, link.ShortCode, owner, time.Now().Add(-24*time.Hour))
+	if err != nil || got.ClickCount != 1 || len(counts) != 1 || counts[0].Count != 1 {
+		t.Fatal(got, counts, err)
+	}
+}
+
+func TestClickDeadlineReleasesBlockedWriter(t *testing.T) {
+	db, _, _, link := linkTestDB(t)
+	lock := db.Begin()
+	defer lock.Rollback()
+	if err := lock.Exec("SELECT id FROM urls WHERE id = ? FOR UPDATE", link.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	repo := NewURLRepository(db)
+	err := repo.IncrementClicks(ctx, link.ID)
+	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("unexpected click result %v, context %v", err, ctx.Err())
+	}
+	if err := lock.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.IncrementClicks(context.Background(), link.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeleteWaitsForConcurrentClick(t *testing.T) {
+	db, admin, schema, link := linkTestDB(t)
 	click := db.Begin()
 	defer click.Rollback()
 	if err := click.Exec("UPDATE urls SET click_count = click_count + 1 WHERE id = ?", link.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- NewURLRepository(db).Delete(context.Background(), link.ShortCode, link.ID, user.ID) }()
+	go func() {
+		done <- NewURLRepository(db).Delete(context.Background(), link.ShortCode, link.ID, *link.UserID)
+	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var waiting int64

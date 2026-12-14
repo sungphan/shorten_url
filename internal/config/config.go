@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/url"
 	"os"
@@ -11,6 +12,20 @@ import (
 
 	"github.com/joho/godotenv"
 )
+
+func publicOriginHost(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Path != "" || strings.ContainsAny(raw, "?#") || strings.HasSuffix(u.Host, ":") {
+		return "", fmt.Errorf("PUBLIC_BASE_URL must be an origin like https://example.com")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return "", fmt.Errorf("invalid PUBLIC_BASE_URL port")
+		}
+	}
+	return u.Hostname(), nil
+}
 
 type Config struct {
 	// PostgresDSN is the connection string the app uses at runtime. On Supabase this
@@ -142,18 +157,18 @@ func NewConfigFromEnv() *Config {
 		dsn = NewConfig("POSTGRES_DB", "")
 	}
 
-	publicBaseURL := strings.TrimRight(strings.TrimSpace(GetConfigOptional("PUBLIC_BASE_URL", "")), "/")
+	publicBaseURL := strings.TrimSuffix(strings.TrimSpace(GetConfigOptional("PUBLIC_BASE_URL", "")), "/")
 	blockedHosts := getEnvAsList("BLOCKED_HOSTS", "")
 	if renderHost := strings.TrimSpace(GetConfigOptional("RENDER_EXTERNAL_HOSTNAME", "")); renderHost != "" {
 		blockedHosts = append(blockedHosts, renderHost)
 	}
 	if publicBaseURL != "" {
-		u, err := url.Parse(publicBaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
-			log.Fatalf("PUBLIC_BASE_URL must be an origin like https://example.com, got %q", publicBaseURL)
+		host, err := publicOriginHost(publicBaseURL)
+		if err != nil {
+			log.Fatal(err)
 		}
 		// Never allow shortening links that point back at ourselves.
-		blockedHosts = append(blockedHosts, u.Hostname())
+		blockedHosts = append(blockedHosts, host)
 	}
 
 	return &Config{
