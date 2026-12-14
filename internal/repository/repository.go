@@ -77,17 +77,14 @@ type UrlRepository interface {
 	ListByUser(ctx context.Context, userID uint, q LinkQuery) ([]*model.URL, int64, error)
 	// IncrementClicks counts one click in the total and in today's bucket.
 	IncrementClicks(ctx context.Context, id uint) error
-	// DailyClicks returns the non-zero daily counts of a link since `since`.
-	DailyClicks(ctx context.Context, urlID uint, since time.Time) ([]DayCount, error)
+	// LinkStats returns the link for ownership checks and only loads counts for its owner.
+	LinkStats(ctx context.Context, code string, userID uint, since time.Time) (*model.URL, []DayCount, error)
 }
 
 type UserRepository interface {
 	Save(ctx context.Context, u *model.User) error
-	Activate(ctx context.Context, id uint) error
 	FindByEmail(ctx context.Context, email string) (*model.User, error)
 	FindByID(ctx context.Context, id uint) (*model.User, error)
-	// SetPassword stores a new password hash and marks the email as verified.
-	SetPassword(ctx context.Context, id uint, hash string) error
 	// MarkVerifiedByOAuth activates the account after a provider proved the email.
 	// clearPassword drops a password set before the email was ever verified.
 	MarkVerifiedByOAuth(ctx context.Context, id uint, clearPassword bool, imgURL string) (*model.User, error)

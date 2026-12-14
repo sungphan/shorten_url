@@ -26,8 +26,10 @@ func (stubURLService) Shorten(_ context.Context, in service.ShortenInput) (*mode
 func (stubURLService) Resolve(context.Context, string) (string, error)             { return "", nil }
 func (stubURLService) ResolveWithoutClick(context.Context, string) (string, error) { return "", nil }
 func (stubURLService) ListLinks(context.Context, uint, string, repository.LinkSort, int, int) (*service.LinkPage, error) {
+	link := &model.URL{ShortCode: "abc1234", LongURL: "https://example.com", ClickCount: 3}
+	link.ID = 42
 	return &service.LinkPage{
-		Links: []*model.URL{{ShortCode: "abc1234", LongURL: "https://example.com", ClickCount: 3}},
+		Links: []*model.URL{link},
 		Total: 1, Page: 1, PageSize: 20,
 	}, nil
 }
@@ -35,7 +37,7 @@ func (s stubURLService) UpdateLink(_ context.Context, code string, _ uint, in se
 	*s.lastUpdate = in
 	return &model.URL{ShortCode: code, LongURL: "https://example.com", ExpiresAt: in.ExpiresAt}, nil
 }
-func (stubURLService) DeleteLink(context.Context, string, uint) error { return nil }
+func (stubURLService) DeleteLink(context.Context, string, uint, uint) error { return nil }
 func (stubURLService) Stats(context.Context, string, uint, int) (*service.LinkStats, error) {
 	return nil, nil
 }
@@ -91,7 +93,7 @@ func TestGetMyLinksIncludesShortURL(t *testing.T) {
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	if w.Code != 200 || len(out.Links) != 1 || out.Links[0]["short_url"] != "https://tinyr.net/abc1234" ||
-		out.Links[0]["click_count"] != float64(3) || out.Links[0]["user_id"] != nil {
+		out.Links[0]["id"] != "42" || out.Links[0]["click_count"] != float64(3) || out.Links[0]["user_id"] != nil {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }
@@ -125,11 +127,11 @@ func TestUpdateLinkExpiryNullVersMissing(t *testing.T) {
 		h := NewURLHandler(stubURLService{lastUpdate: &got}, "")
 		r := gin.New()
 		r.PATCH("/links/:code", func(ctx *gin.Context) { ctx.Set("user_id", uint(1)) }, h.UpdateLink)
-		req := httptest.NewRequest(http.MethodPatch, "/links/abc1234", bytes.NewBufferString(c.body))
+		req := httptest.NewRequest(http.MethodPatch, "/links/abc1234?id=42", bytes.NewBufferString(c.body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-		if w.Code != 200 || got.SetExpiry != c.wantSet || (got.ExpiresAt == nil) != c.wantNil {
+		if w.Code != 200 || got.LinkID != 42 || got.SetExpiry != c.wantSet || (got.ExpiresAt == nil) != c.wantNil {
 			t.Errorf("%s: %d %s, got %+v", c.body, w.Code, w.Body.String(), got)
 		}
 	}
@@ -160,5 +162,22 @@ func TestUnverifiedTokenCannotCreateOwnedLink(t *testing.T) {
 				t.Fatalf("status=%d input=%+v", w.Code, in)
 			}
 		})
+	}
+}
+
+func TestMutationsRequireLinkID(t *testing.T) {
+	h := NewURLHandler(stubURLService{}, "")
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set("user_id", uint(1)) })
+	r.PATCH("/links/:code", h.UpdateLink)
+	r.DELETE("/links/:code", h.DeleteLink)
+	for _, method := range []string{"PATCH", "DELETE"} {
+		for _, id := range []string{"", "0", "-1", "bad", "18446744073709551616"} {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(method, "/links/shop?id="+id, bytes.NewBufferString("{}")))
+			if w.Code != 400 || !bytes.Contains(w.Body.Bytes(), []byte("invalid link id")) {
+				t.Fatal(method, id, w.Code, w.Body)
+			}
+		}
 	}
 }

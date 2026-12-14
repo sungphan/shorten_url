@@ -238,7 +238,9 @@ func (u *UrlServiceImpl) resolve(ctx context.Context, code string, countClick bo
 
 	// Count within the request so shutdown waits for the write.
 	if countClick {
-		if err := u.repo.IncrementClicks(ctx, id); err != nil {
+		clickCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		defer cancel()
+		if err := u.repo.IncrementClicks(clickCtx, id); err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
 				return "", ErrNotFound
 			}
@@ -283,6 +285,10 @@ func (u *UrlServiceImpl) ownedLink(ctx context.Context, code string, userID uint
 		return nil, ErrNotFound
 	}
 	link, err := u.repo.FindByCode(ctx, code)
+	return checkOwner(link, userID, err)
+}
+
+func checkOwner(link *model.URL, userID uint, err error) (*model.URL, error) {
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrNotFound
@@ -301,6 +307,9 @@ func (u *UrlServiceImpl) UpdateLink(ctx context.Context, code string, userID uin
 		return nil, err
 	}
 
+	if owned.ID != in.LinkID {
+		return nil, ErrNotFound
+	}
 	var upd repository.LinkUpdate
 	if in.URL != nil {
 		normalized, err := u.normalizeURL(*in.URL, in.SelfHost)
@@ -338,10 +347,13 @@ func (u *UrlServiceImpl) UpdateLink(ctx context.Context, code string, userID uin
 	return link, nil
 }
 
-func (u *UrlServiceImpl) DeleteLink(ctx context.Context, code string, userID uint) error {
+func (u *UrlServiceImpl) DeleteLink(ctx context.Context, code string, userID, linkID uint) error {
 	owned, err := u.ownedLink(ctx, code, userID)
 	if err != nil {
 		return err
+	}
+	if owned.ID != linkID {
+		return ErrNotFound
 	}
 	if err := u.repo.Delete(ctx, code, owned.ID, userID); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -353,16 +365,15 @@ func (u *UrlServiceImpl) DeleteLink(ctx context.Context, code string, userID uin
 }
 
 func (u *UrlServiceImpl) Stats(ctx context.Context, code string, userID uint, days int) (*LinkStats, error) {
-	link, err := u.ownedLink(ctx, code, userID)
-	if err != nil {
-		return nil, err
+	if !IsValidCode(code) {
+		return nil, ErrNotFound
 	}
 	days = max(1, min(days, maxStatsDays))
 
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	since := today.AddDate(0, 0, -(days - 1))
-	counts, err := u.repo.DailyClicks(ctx, link.ID, since)
-	if err != nil {
+	link, counts, err := u.repo.LinkStats(ctx, code, userID, since)
+	if _, err := checkOwner(link, userID, err); err != nil {
 		return nil, err
 	}
 	byDay := make(map[string]int, len(counts))

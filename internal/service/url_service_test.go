@@ -104,16 +104,16 @@ func TestDeleteLinkOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.DeleteLink(ctx, link.ShortCode, other); !errors.Is(err, ErrForbidden) {
+	if err := s.DeleteLink(ctx, link.ShortCode, other, link.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("other user: got %v, want ErrForbidden", err)
 	}
-	if err := s.DeleteLink(ctx, anon.ShortCode, owner); !errors.Is(err, ErrForbidden) {
+	if err := s.DeleteLink(ctx, anon.ShortCode, owner, anon.ID); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("anonymous link: got %v, want ErrForbidden", err)
 	}
-	if err := s.DeleteLink(ctx, "zzzzzzz", owner); !errors.Is(err, ErrNotFound) {
+	if err := s.DeleteLink(ctx, "zzzzzzz", owner, link.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing: got %v, want ErrNotFound", err)
 	}
-	if err := s.DeleteLink(ctx, link.ShortCode, owner); err != nil {
+	if err := s.DeleteLink(ctx, link.ShortCode, owner, link.ID); err != nil {
 		t.Fatalf("owner delete: %v", err)
 	}
 	if _, err := s.Resolve(ctx, link.ShortCode); !errors.Is(err, ErrNotFound) {
@@ -154,18 +154,47 @@ func TestResolveWithoutClick(t *testing.T) {
 	}
 }
 
-type failedClickRepo struct{ *fakeURLRepo }
+type failedClickRepo struct {
+	*fakeURLRepo
+	err    error
+	cancel context.CancelFunc
+}
 
 func (r failedClickRepo) IncrementClicks(context.Context, uint) error {
-	return errors.New("database unavailable")
-}
-func TestResolveRedirectsIfClickCannotBeRecorded(t *testing.T) {
-	base := newFakeURLRepo()
-	if err := base.Save(context.Background(), &model.URL{ShortCode: "abc", LongURL: "https://example.com"}); err != nil {
-		t.Fatal(err)
+	if r.cancel != nil {
+		r.cancel()
 	}
-	if got, err := NewUrlService(failedClickRepo{base}, nil).Resolve(context.Background(), "abc"); err != nil || got != "https://example.com" {
-		t.Fatalf("got %q, %v", got, err)
+	return r.err
+}
+
+func TestResolveClickFailure(t *testing.T) {
+	const dest = "https://example.com"
+	for _, tc := range []struct {
+		name        string
+		writeErr    error
+		cancelWrite bool
+		wantURL     string
+		wantErr     error
+	}{
+		{"database unavailable", errors.New("database unavailable"), false, dest, nil},
+		{"deleted", repository.ErrNotFound, false, "", ErrNotFound},
+		{"cancelled", errors.New("write interrupted"), true, "", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			repo := failedClickRepo{fakeURLRepo: newFakeURLRepo(), err: tc.writeErr}
+			if err := repo.Save(ctx, &model.URL{ShortCode: "abc", LongURL: dest}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cancelWrite {
+				repo.cancel = cancel
+			}
+			got, err := NewUrlService(repo, nil).Resolve(ctx, "abc")
+			if got != tc.wantURL || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got %q, %v; want %q, %v", got, err, tc.wantURL, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -188,5 +217,23 @@ func TestListLinksPageOverflow(t *testing.T) {
 	}
 	if _, err := svc.ListLinks(context.Background(), 1, "", repository.SortNewest, limit+1, 100); !errors.Is(err, ErrInvalidPage) {
 		t.Fatalf("overflow page: %v", err)
+	}
+}
+
+type blockedClickRepo struct{ *fakeURLRepo }
+
+func (r blockedClickRepo) IncrementClicks(ctx context.Context, _ uint) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+func TestSlowClickStillRedirects(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	repo := blockedClickRepo{newFakeURLRepo()}
+	if err := repo.Save(ctx, &model.URL{ShortCode: "shop", LongURL: "https://example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if dest, err := NewUrlService(repo, nil).Resolve(ctx, "shop"); err != nil || dest != "https://example.com" {
+		t.Fatal(dest, err)
 	}
 }

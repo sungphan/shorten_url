@@ -20,10 +20,6 @@ func (r *UserRepositoryImpl) Save(ctx context.Context, u *model.User) error {
 	return translate(r.db.WithContext(ctx).Create(u).Error)
 }
 
-func (r *UserRepositoryImpl) Activate(ctx context.Context, id uint) error {
-	return r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).Update("is_active", true).Error
-}
-
 func (r *UserRepositoryImpl) FindByEmail(ctx context.Context, email string) (*model.User, error) {
 	var u model.User
 	if err := r.db.WithContext(ctx).Where("email = ?", email).First(&u).Error; err != nil {
@@ -38,18 +34,6 @@ func (r *UserRepositoryImpl) FindByID(ctx context.Context, id uint) (*model.User
 		return nil, translate(err)
 	}
 	return &u, nil
-}
-
-func (r *UserRepositoryImpl) SetPassword(ctx context.Context, id uint, hash string) error {
-	res := r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
-		Updates(map[string]any{"password": hash, "is_active": true})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 func (r *UserRepositoryImpl) MarkVerifiedByOAuth(ctx context.Context, id uint, clearPassword bool, imgURL string) (*model.User, error) {

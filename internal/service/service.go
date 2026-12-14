@@ -22,6 +22,7 @@ type ShortenInput struct {
 
 // UpdateInput lists the changes to a link; nil fields are left alone.
 type UpdateInput struct {
+	LinkID   uint
 	URL      *string
 	Alias    *string
 	SelfHost string
@@ -51,7 +52,7 @@ type UrlService interface {
 	ResolveWithoutClick(ctx context.Context, code string) (string, error)
 	ListLinks(ctx context.Context, userID uint, search string, sort repository.LinkSort, page, pageSize int) (*LinkPage, error)
 	UpdateLink(ctx context.Context, code string, userID uint, in UpdateInput) (*model.URL, error)
-	DeleteLink(ctx context.Context, code string, userID uint) error
+	DeleteLink(ctx context.Context, code string, userID, linkID uint) error
 	Stats(ctx context.Context, code string, userID uint, days int) (*LinkStats, error)
 }
 

@@ -72,8 +72,9 @@ func (r *fakeURLRepo) ListByUser(context.Context, uint, repository.LinkQuery) ([
 	return nil, 0, nil
 }
 
-func (r *fakeURLRepo) DailyClicks(_ context.Context, _ uint, _ time.Time) ([]repository.DayCount, error) {
-	return r.daily, nil
+func (r *fakeURLRepo) LinkStats(ctx context.Context, code string, _ uint, _ time.Time) (*model.URL, []repository.DayCount, error) {
+	link, err := r.FindByCode(ctx, code)
+	return link, r.daily, err
 }
 
 func (r *fakeURLRepo) FindByCode(_ context.Context, code string) (*model.URL, error) {
@@ -134,13 +135,6 @@ func (r *fakeUserRepo) Save(_ context.Context, u *model.User) error {
 	return nil
 }
 
-func (r *fakeUserRepo) Activate(_ context.Context, id uint) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.users[id].IsActive = true
-	return nil
-}
-
 func (r *fakeUserRepo) FindByEmail(_ context.Context, email string) (*model.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -162,14 +156,6 @@ func (r *fakeUserRepo) FindByID(_ context.Context, id uint) (*model.User, error)
 	}
 	cp := *u
 	return &cp, nil
-}
-
-func (r *fakeUserRepo) SetPassword(_ context.Context, id uint, hash string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.users[id].Password = hash
-	r.users[id].IsActive = true
-	return nil
 }
 
 func (r *fakeUserRepo) MarkVerifiedByOAuth(_ context.Context, id uint, clearPassword bool, imgURL string) (*model.User, error) {
