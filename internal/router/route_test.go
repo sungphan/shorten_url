@@ -38,6 +38,7 @@ func (s stubURL) ResolveWithoutClick(ctx context.Context, code string) (string, 
 
 // Same-origin setup: the router serves the frontend, the API and short links.
 func TestSameOriginRouting(t *testing.T) {
+	t.Setenv("DEPLOY_ID", "test-build")
 	dir := t.TempDir()
 	must := func(err error) {
 		if err != nil {
@@ -50,7 +51,7 @@ func TestSameOriginRouting(t *testing.T) {
 	must(os.WriteFile(filepath.Join(dir, "assets", "index-x.js"), []byte("js"), 0o644))
 
 	gin.SetMode(gin.TestMode)
-	cfg := &config.Config{JWTSecret: "s", StaticDir: dir, TrustedProxies: []string{"127.0.0.1"}}
+	cfg := &config.Config{JWTSecret: "s", PublicBaseURL: "https://example.com", StaticDir: dir, TrustedProxies: []string{"127.0.0.1"}}
 	r := Setup(cfg, &Services{URL: stubURL{}}, nil)
 
 	cases := []struct {
@@ -60,6 +61,8 @@ func TestSameOriginRouting(t *testing.T) {
 		location string
 	}{
 		{"/", 200, "app", ""},
+		{"/robots.txt", 200, "Sitemap: https://example.com/sitemap.xml", ""},
+		{"/sitemap.xml", 200, "<loc>https://example.com/</loc>", ""},
 		{"/auth", 200, "app", ""},
 		{"/verify", 200, "app", ""},
 		{"/favicon.svg", 200, "<svg/>", ""},
@@ -73,7 +76,7 @@ func TestSameOriginRouting(t *testing.T) {
 	for _, c := range cases {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, c.path, nil))
-		if w.Code != c.code || !strings.Contains(w.Body.String(), c.body) || w.Header().Get("Location") != c.location {
+		if w.Header().Get("X-TinyR-Deploy") != "test-build" || w.Code != c.code || !strings.Contains(w.Body.String(), c.body) || w.Header().Get("Location") != c.location {
 			t.Errorf("GET %s: got %d %q location=%q", c.path, w.Code, w.Body.String(), w.Header().Get("Location"))
 		}
 	}

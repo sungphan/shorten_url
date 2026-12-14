@@ -15,11 +15,10 @@ func newRouter(t *testing.T) *gin.Engine {
 		"index.html":          {Data: []byte(`<html><head><!-- seo-image-start --><meta property="og:image" content="https://old.example/og-image.jpg" /><meta property="og:image:width" content="1200" /><!-- seo-image-end --></head>app</html>`)},
 		"favicon.svg":         {Data: []byte("<svg/>")},
 		"assets/index-abc.js": {Data: []byte("console.log(1)")},
-	})
+	}, "https://example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
-	spa.WithPublicBaseURL("https://example.com")
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.NoRoute(spa.Handle)
@@ -85,7 +84,61 @@ func TestSPA(t *testing.T) {
 }
 
 func TestNewRequiresIndex(t *testing.T) {
-	if _, err := NewFS(fstest.MapFS{}); err == nil {
+	if _, err := NewFS(fstest.MapFS{}, ""); err == nil {
 		t.Fatal("expected error without index.html")
+	}
+}
+
+func TestLocalizedHome(t *testing.T) {
+	spa, err := NewFS(fstest.MapFS{
+		"index.html":   {Data: []byte("shell")},
+		"home-vi.html": {Data: []byte("<head></head>Rút gọn link")},
+		"home-en.html": {Data: []byte("<head></head>Shorten a URL")},
+	}, "https://example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.NoRoute(spa.Handle)
+	for suffix, title := range map[string]string{"": "Rút gọn link", "?lang=en": "Shorten a URL"} {
+		body := get(r, "GET", "/"+suffix).Body.String()
+		for _, want := range []string{title, `rel="canonical" href="https://example.com/` + suffix + `"`, `hreflang="vi"`, `hreflang="en"`, "WebSite", "WebApplication"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %s", suffix, want)
+			}
+		}
+	}
+	sitemap := get(r, "GET", "/sitemap.xml").Body.String()
+	if strings.Count(sitemap, "<loc>") != 2 || !strings.Contains(sitemap, "https://example.com/?lang=en") {
+		t.Error(sitemap)
+	}
+	for _, url := range []string{"/robots.txt", "/sitemap.xml", "/?lang=en"} {
+		if w := get(r, "HEAD", url); w.Code != 200 || w.Body.Len() != 0 {
+			t.Error(url)
+		}
+	}
+}
+
+func TestHomeBuildIsCompleteAndCached(t *testing.T) {
+	files := fstest.MapFS{
+		"index.html":   {Data: []byte("shell")},
+		"home-vi.html": {Data: []byte("Vietnamese")},
+	}
+	if _, err := NewFS(files, ""); err == nil {
+		t.Fatal("accepted a missing English page")
+	}
+	files["home-en.html"] = &fstest.MapFile{Data: []byte("English")}
+	spa, err := NewFS(files, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(files, "home-vi.html")
+	delete(files, "home-en.html")
+	r := gin.New()
+	r.NoRoute(spa.Handle)
+	for path, want := range map[string]string{"/": "Vietnamese", "/?lang=en": "English", "/?lang=other": "Vietnamese"} {
+		if got := get(r, "GET", path).Body.String(); got != want {
+			t.Errorf("%s: %s", path, got)
+		}
 	}
 }

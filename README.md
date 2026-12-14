@@ -37,7 +37,7 @@ Dự án áp dụng Service-Oriented Architecture kết hợp kiến trúc nhi�
 - Sử dụng biến môi trường (.env) để bảo mật thông tin hệ thống.
 ## Sửa và xóa link
 
-Dùng `id` dạng chuỗi từ kết quả `GET /api/v1/links` khi gọi `PATCH` hoặc `DELETE /api/v1/links/:code?id=42`. Thiếu ID hoặc ID không hợp lệ trả về 400. Nếu alias đã trỏ đến link khác của cùng tài khoản, API trả về 404. Tải lại danh sách trước khi thao tác tiếp. Triển khai UI và API cùng phiên bản.
+Dùng `id` dạng chuỗi từ kết quả `GET /api/v1/links` khi gọi `GET /api/v1/links/:code/stats?id=42&days=30`, `PATCH` hoặc `DELETE /api/v1/links/:code?id=42`. Thiếu ID hoặc ID không hợp lệ trả về 400. Nếu alias đã trỏ đến link khác của cùng tài khoản, API trả về 404. Tải lại danh sách trước khi thao tác tiếp. Triển khai UI và API cùng phiên bản.
 
 ## Hướng dẫn chạy
 
@@ -120,7 +120,7 @@ Firebase gửi email xác minh và đặt lại mật khẩu. Bật Email/Passwo
 
 Đăng nhập dùng Firebase Authentication; cấu hình `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`. Trên Render, cung cấp thêm `FIREBASE_SERVICE_ACCOUNT_JSON` và thêm domain ứng dụng vào Firebase Authorized domains.
 
-`PUBLIC_BASE_URL` là origin công khai dùng cho link rút gọn, canonical và ảnh chia sẻ trang chủ. Staging đặt `SEO_NOINDEX=true` để yêu cầu công cụ tìm kiếm không lập chỉ mục.
+`PUBLIC_BASE_URL` là origin công khai dùng cho link rút gọn, canonical và ảnh chia sẻ trang chủ. Production dùng `PUBLIC_BASE_URL=https://rutgon.site`. Với service có sẵn, kiểm tra biến này trên Render khi áp dụng Blueprint. Sau deploy, CI kiểm tra các trang tiếng Việt và tiếng Anh cùng robots.txt, sitemap.xml, metadata và ID image đang chạy. Staging đặt `SEO_NOINDEX=true` để yêu cầu công cụ tìm kiếm không lập chỉ mục.
 
 Render tự cung cấp `RENDER_EXTERNAL_HOSTNAME`, ứng dụng chặn domain này để tránh tự chuyển hướng lặp. Thêm các domain phụ khác của ứng dụng vào `BLOCKED_HOSTS`.
 

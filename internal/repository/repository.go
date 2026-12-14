@@ -13,11 +13,9 @@ var (
 	// ErrNotFound is returned when the requested record does not exist.
 	ErrNotFound = errors.New("record not found")
 	// ErrDuplicate is returned when a unique constraint is violated.
-	ErrDuplicate        = errors.New("duplicate record")
-	ErrCooldown         = errors.New("OTP resend cooldown")
-	ErrAttemptsExceeded = errors.New("OTP attempts exceeded")
-	ErrSessionChanged   = errors.New("session changed")
-	ErrAlreadyVerified  = errors.New("account already verified")
+	ErrDuplicate       = errors.New("duplicate record")
+	ErrSessionChanged  = errors.New("session changed")
+	ErrAlreadyVerified = errors.New("account already verified")
 )
 
 // translate maps GORM errors onto the repository's own sentinel errors.

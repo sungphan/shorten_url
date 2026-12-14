@@ -124,13 +124,22 @@ func Setup(cfg *config.Config, svc *Services, rdb *redis.Client) *gin.Engine {
 	// Serve the frontend on the same origin when a build is configured, so UI,
 	// API and short links share one domain.
 	if cfg.StaticDir != "" {
-		spa, err := web.New(cfg.StaticDir)
+		spa, err := web.New(cfg.StaticDir, cfg.PublicBaseURL)
 		if err != nil {
 			log.Fatalf("STATIC_DIR: %v", err)
 		}
-		spa.WithPublicBaseURL(cfg.PublicBaseURL)
+		if cfg.PublicBaseURL == "" {
+			log.Print("PUBLIC_BASE_URL missing: canonical URLs, robots.txt and sitemap.xml disabled")
+		}
 		urlHandler.WithNotFound(spa.Handle)
+		if deployID := config.GetConfigOptional("DEPLOY_ID", ""); deployID != "" {
+			r.Use(func(c *gin.Context) { c.Header("X-TinyR-Deploy", deployID); c.Next() })
+		}
 		r.NoRoute(spa.Handle)
+		for _, path := range []string{"/robots.txt", "/sitemap.xml"} {
+			r.GET(path, spa.Handle)
+			r.HEAD(path, spa.Handle)
+		}
 		log.Printf("serving frontend from %s", cfg.StaticDir)
 	}
 

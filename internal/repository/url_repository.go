@@ -126,18 +126,21 @@ func (r *URLRepositoryImpl) ListByUser(ctx context.Context, userID uint, q LinkQ
 
 func (r *URLRepositoryImpl) IncrementClicks(ctx context.Context, id uint) error {
 	day := time.Now().UTC().Format(time.DateOnly)
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Exec(`UPDATE urls SET click_count = click_count + 1
-			WHERE id = ? AND deleted_at IS NULL`, id)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return ErrNotFound
-		}
-		return tx.Exec(`INSERT INTO link_clicks_daily (url_id, day, count) VALUES (?, ?::date, 1)
-			ON CONFLICT (url_id, day) DO UPDATE SET count = link_clicks_daily.count + 1`, id, day).Error
-	})
+	// One atomic statement keeps both counters in sync without extra round trips.
+	res := r.db.WithContext(ctx).Exec(`WITH clicked AS (
+ UPDATE urls SET click_count = click_count + 1
+ WHERE id = ? AND deleted_at IS NULL RETURNING id
+ )
+ INSERT INTO link_clicks_daily (url_id, day, count)
+ SELECT id, ?::date, 1 FROM clicked
+ ON CONFLICT (url_id, day) DO UPDATE SET count = link_clicks_daily.count + 1`, id, day)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *URLRepositoryImpl) LinkStats(ctx context.Context, code string, userID uint, since time.Time) (link *model.URL, counts []DayCount, err error) {

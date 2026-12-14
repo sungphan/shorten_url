@@ -46,6 +46,7 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: bash .github/scripts/test-deploy-heads.sh
+      - run: python3 .github/scripts/test-check-seo.py
 
   deploy:
     needs: test
@@ -105,6 +106,7 @@ jobs:
         with:
           context: .
           build-contexts: ui=ui-repo/src
+          build-args: DEPLOY_ID=${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           platforms: linux/amd64
           push: true
           tags: |
@@ -132,3 +134,14 @@ jobs:
           img=$(printf '%s' "$IMAGE:$tag" | jq -sRr @uri)
           curl -fsS -X POST "$HOOK&imgURL=$img" > /dev/null
           echo "Render deploy started for $IMAGE:$tag"
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            # The hook queues a rollout. Wait for the new UI before checking SEO.
+            for attempt in {1..30}; do
+              if python3 .github/scripts/check_seo.py https://rutgon.site ui-repo/src/dist "$tag"; then
+                exit 0
+              fi
+              sleep 15
+            done
+            echo "::error::SEO check failed. Check the deployed UI and PUBLIC_BASE_URL."
+            exit 1
+          fi

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func TestEscapeLike(t *testing.T) {
 	}
 }
 
-func linkTestDB(t *testing.T) (*gorm.DB, *gorm.DB, string, model.URL) {
+func linkTestDB(t testing.TB) (*gorm.DB, *gorm.DB, string, model.URL) {
 	t.Helper()
 	dsn := os.Getenv("TEST_POSTGRES_URL")
 	if dsn == "" {
@@ -167,5 +168,39 @@ func TestDeleteWaitsForConcurrentClick(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("found %d orphaned click rows", count)
+	}
+}
+
+func BenchmarkClick(b *testing.B) {
+	for _, n := range []int{1, 32} {
+		b.Run(fmt.Sprintf("links-%d", n), func(b *testing.B) {
+			db, _, _, first := linkTestDB(b)
+			pool, _ := db.DB()
+			pool.SetMaxOpenConns(5)
+			ids := []uint{first.ID}
+			for i := 1; i < n; i++ {
+				link := model.URL{ShortCode: fmt.Sprintf("link%d", i), LongURL: first.LongURL}
+				if err := db.Create(&link).Error; err != nil {
+					b.Fatal(err)
+				}
+				ids = append(ids, link.ID)
+			}
+			repo := NewURLRepository(db)
+			var seq atomic.Uint64
+			b.ResetTimer()
+			b.RunParallel(func(pb *testing.PB) {
+				for pb.Next() {
+					if err := repo.IncrementClicks(b.Context(), ids[seq.Add(1)%uint64(n)]); err != nil {
+						b.Error(err)
+						return
+					}
+				}
+			})
+			b.StopTimer()
+			var totals struct{ AllClicks, Daily int }
+			if err := db.Raw("SELECT (SELECT SUM(click_count) FROM urls) AS all_clicks, SUM(count) AS daily FROM link_clicks_daily").Scan(&totals).Error; err != nil || totals.AllClicks != b.N || totals.Daily != b.N {
+				b.Fatal(err, totals, b.N)
+			}
+		})
 	}
 }

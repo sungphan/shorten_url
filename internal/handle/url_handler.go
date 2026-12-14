@@ -235,11 +235,15 @@ func (handler *URLHandleImpl) UpdateLink(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, gin.H{"link": handler.linkResponse(host, link)})
 }
 
-// Stats handles GET /api/v1/links/:code/stats?days=30.
+// Stats handles GET /api/v1/links/:code/stats?id=42&days=30.
 func (handler *URLHandleImpl) Stats(ctx *gin.Context) {
 	userID, ok := middleware.UserID(ctx)
 	if !ok {
 		ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "login required"})
+		return
+	}
+	linkID, ok := requestedLinkID(ctx)
+	if !ok {
 		return
 	}
 	days, err := strconv.Atoi(ctx.DefaultQuery("days", "30"))
@@ -252,6 +256,10 @@ func (handler *URLHandleImpl) Stats(ctx *gin.Context) {
 		return
 	}
 
+	if stats.Link.ID != linkID {
+		respondError(ctx, service.ErrNotFound)
+		return
+	}
 	type day struct {
 		Date   string `json:"date"`
 		Clicks int    `json:"clicks"`

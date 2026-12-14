@@ -36,7 +36,7 @@ services:
       - key: CORS_ALLOWED_ORIGINS
         value: https://sungpd.me
       - key: PUBLIC_BASE_URL
-        sync: false
+        value: https://rutgon.site
       - key: BLOCKED_HOSTS
         sync: false
       - key: DATABASE_URL
